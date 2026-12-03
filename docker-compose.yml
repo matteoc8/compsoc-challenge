@@ -1,4 +1,4 @@
-# CompSoc Challenge: caddy, frontend, backend, postgres.
+# CompSoc Challenge: caddy, frontend, backend, postgres, csharp-ls (C# IntelliSense).
 # Judge0 lives in docker-compose.judge0.yml; start both together:
 #   docker compose -f docker-compose.yml -f docker-compose.judge0.yml up -d --build
 name: compsoc-challenge
@@ -32,6 +32,7 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://compsoc:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/compsoc
       MEDIA_DIR: /data/media
+      CSHARP_LS_URL: http://csharp-ls:5050
     volumes:
       - media:/data/media
     depends_on:
@@ -45,6 +46,14 @@ services:
       interval: 15s
       timeout: 5s
       retries: 5
+
+  # C# IntelliSense on the compiler page (Roslyn). Only the backend talks to it. If RAM is tight
+  # (a big event on the small droplet): `docker compose stop csharp-ls`; the editor falls back
+  # to basic C# completions until it's started again.
+  csharp-ls:
+    build: ./csharp-ls
+    restart: unless-stopped
+    mem_limit: 450m
 
   postgres:
     image: postgres:16-alpine

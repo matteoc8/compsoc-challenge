@@ -30,7 +30,7 @@ from ..judge.client import ACCEPTED, ExecRequest, JudgeUnavailable, outputs_matc
 from ..judge.golf import golf_chars
 from ..judge.queue import WEEKLY
 from ..limiter import limiter
-from ..models import FeaturedProblem, ProblemGroup, Question, QuestionType, Quiz, Teacher, WeeklyEntry, WeeklyPerson, WeeklyProblem
+from ..models import FeaturedProblem, NoticeResponse, ProblemGroup, Question, QuestionType, Quiz, Teacher, WeeklyEntry, WeeklyNotice, WeeklyPerson, WeeklyProblem
 from ..runtime import rt
 from ..schemas.question import QuestionConfig
 from .problems import clean_email
@@ -203,6 +203,57 @@ def period_start(period: Period, at: datetime | None = None) -> datetime | None:
     return start  # wall-clock midnight, so the clock change doesn't shift it
 
 
+# ------------------------------------------------------------------ notices (see notices.py)
+
+
+async def active_notices(s: AsyncSession) -> list[WeeklyNotice]:
+    return list((await s.scalars(select(WeeklyNotice).where(WeeklyNotice.active.is_(True)).order_by(WeeklyNotice.created_at.desc()))).all())
+
+
+async def paused_by(s: AsyncSession) -> WeeklyNotice | None:
+    """The notice pausing the problem of the week right now, if any."""
+    return next((n for n in await active_notices(s) if n.pauses_weekly), None)
+
+
+def notice_standings(n: WeeklyNotice, responses: list[NoticeResponse], people: dict[str, WeeklyPerson], with_email: bool = False) -> list[dict]:
+    """Everyone who answered the form or was given points, most points first."""
+    rows = []
+    for r in responses:
+        p = people.get(r.email)
+        if not p or p.banned:
+            continue
+        row = {"name": p.name, "year_group": p.year_group, "points": r.points, "counts": r.counts or []}
+        if with_email:
+            row.update(id=r.id, email=r.email, answers=r.answers or {}, points_note=r.points_note, responded=r.responded_at is not None)
+        rows.append(row)
+    rows.sort(key=lambda x: (-x["points"], x["name"].lower()))
+    for i, x in enumerate(rows):
+        x["rank"] = rows[i - 1]["rank"] if i and x["points"] == rows[i - 1]["points"] else i + 1
+    return rows
+
+
+async def notice_responses(s: AsyncSession, notice_id) -> list[NoticeResponse]:
+    return list((await s.scalars(select(NoticeResponse).where(NoticeResponse.notice_id == notice_id))).all())
+
+
+async def notice_public(s: AsyncSession, n: WeeklyNotice, people: dict[str, WeeklyPerson] | None = None) -> dict:
+    out = {
+        "id": str(n.id),
+        "title": n.title,
+        "message_md": n.message_md,
+        "pauses_weekly": n.pauses_weekly,
+        "form_fields": n.form_fields,
+        "points_enabled": n.points_enabled,
+        "point_parts": n.point_parts or [],
+        "starts_at": n.starts_at.isoformat(),
+        "ends_at": n.ends_at.isoformat() if n.ends_at else None,
+        "points_updated_at": n.points_updated_at.isoformat() if n.points_updated_at else None,
+    }
+    if n.points_enabled:
+        out["standings"] = notice_standings(n, await notice_responses(s, n.id), people if people is not None else await _people(s))
+    return out
+
+
 # ------------------------------------------------------------------ public
 
 
@@ -230,15 +281,23 @@ async def _public(s: AsyncSession, weekly_id: str) -> tuple[WeeklyProblem, Quest
 @router.get("/weekly")
 async def weekly_index(s: AsyncSession = Depends(get_session)):
     rows = (await s.scalars(select(WeeklyProblem).where(WeeklyProblem.published.is_(True)).order_by(WeeklyProblem.opens_at.desc()))).all()
-    out = {"current": None, "past": [], "next_opens_at": None}
+    paused = await paused_by(s)
+    out = {
+        "current": None,
+        "past": [],
+        "next_opens_at": None,
+        "paused": paused is not None,
+        "notices": [await notice_public(s, n) for n in await active_notices(s)],
+    }
     for w in rows:
         q = await s.get(Question, w.question_id)
         p = phase(w)
         if p == "open" and out["current"] is None:
-            out["current"] = summary(w, q)
+            if not paused:  # while paused the open week stays hidden (and can't be entered)
+                out["current"] = summary(w, q)
         elif p == "closed":
             out["past"].append(summary(w, q))
-        elif p == "upcoming":
+        elif p == "upcoming" and not paused:
             nxt = out["next_opens_at"]
             out["next_opens_at"] = min(nxt, w.opens_at.isoformat()) if nxt else w.opens_at.isoformat()
     return out
@@ -268,6 +327,16 @@ async def school_leaderboard(period: Period = "all", group: str = "all", s: Asyn
             t["points"] += r["points"]
             t["weeks"] += 1
             t["wins"] += 1 if r["rank"] == 1 and r["points"] > 0 else 0
+    # points entered by hand for outside competitions (notices), if they overlap the period
+    notices = (await s.scalars(select(WeeklyNotice).where(WeeklyNotice.points_enabled.is_(True)))).all()
+    for n in notices:
+        if n.starts_at > now() or (start is not None and n.ends_at is not None and n.ends_at <= start):
+            continue
+        for r in notice_standings(n, await notice_responses(s, n.id), people, with_email=True):
+            if keep is not None and r["year_group"] not in keep or not r["points"]:
+                continue
+            t = totals.setdefault(r["email"], {"name": r["name"], "year_group": r["year_group"], "points": 0, "weeks": 0, "wins": 0})
+            t["points"] += r["points"]
     rows = sorted(totals.values(), key=lambda t: (-t["points"], -t["wins"], t["name"].lower()))
     for i, r in enumerate(rows):
         r["rank"] = rows[i - 1]["rank"] if i and r["points"] == rows[i - 1]["points"] else i + 1
@@ -361,6 +430,8 @@ async def _open_problem(s: AsyncSession, weekly_id: str) -> tuple[WeeklyProblem,
     w, q = await _public(s, weekly_id)
     if phase(w) != "open":
         raise HTTPException(409, "This problem has closed")
+    if n := await paused_by(s):
+        raise HTTPException(409, f"The problem of the week is paused: {n.title}")
     return w, q
 
 
@@ -638,7 +709,17 @@ async def admin_person(email: str, t: Teacher = Depends(current_teacher), s: Asy
                 ],
             }
         )
-    return {**(await person_row(s, p)), "total_points": sum(x["points"] for x in weeks), "weeks_detail": weeks}
+    extra = []  # points entered by hand for outside competitions (notices)
+    for r in (await s.scalars(select(NoticeResponse).where(NoticeResponse.email == p.email))).all():
+        n = await s.get(WeeklyNotice, r.notice_id)
+        if n and n.points_enabled:
+            extra.append({"id": str(n.id), "title": n.title, "points": r.points, "answers": r.answers or {}})
+    return {
+        **(await person_row(s, p)),
+        "total_points": sum(x["points"] for x in weeks) + sum(x["points"] for x in extra),
+        "weeks_detail": weeks,
+        "notices": extra,
+    }
 
 
 @router.delete("/weekly-admin/people/week")
@@ -658,6 +739,8 @@ async def admin_clear_person(email: str, t: Teacher = Depends(current_teacher), 
     rows = (await s.scalars(select(WeeklyEntry).where(WeeklyEntry.email == p.email))).all()
     for e in rows:
         await s.delete(e)
+    for r in (await s.scalars(select(NoticeResponse).where(NoticeResponse.email == p.email))).all():
+        await s.delete(r)
     await s.delete(p)
     return {"removed": len(rows)}
 

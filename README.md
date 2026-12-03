@@ -11,6 +11,12 @@ The CompSoc site. Its sections:
   speed-tested for Fastest Code). Up to 1,000 points a week with partial credit. The school
   leaderboard (`/weekly/leaderboard`) shows this week / this month / this school year / all time
   and filters by any mix of year groups, or juniors / seniors. Emails are never shown publicly.
+  **Notices** (`/admin/notices`) put a message on the weekly page and home page, e.g. "Advent of
+  Code takes priority": a notice can pause the problem of the week, have a sign-up form (name,
+  school email and year as usual plus fields you choose, like a leaderboard username; answers are
+  admin-only), and hold points entered by hand, optionally as parts (Part 1 = 300, Part 2 = 200:
+  enter how many each person did). Those points show with a "last updated" time and count on
+  the school leaderboard for the dates the notice runs.
   Admins manage everyone under **People**: sort, rename, change year, ban, see every submission
   with its code, remove a submission or a whole week, or delete someone's data. The solution can
   be shown once the week closes; closed weeks go to *Problems → Past Weekly Problems* by
@@ -20,6 +26,27 @@ The CompSoc site. Its sections:
   stays hidden until someone clicks *Show solution* (a separate request, never in the problem page).
   A whole quiz's coding questions can go into a group at once (*Feature all on site…* in the quiz
   editor); closed problems of the week are added to *Past Weekly Problems* automatically.
+- **Compiler** (`/compiler`): a VS Code-style editor (Monaco) anyone can use to write and run
+  Python, C++, Java, JavaScript, C, C#, Go, Rust, Kotlin and TypeScript on Judge0. It has a file
+  explorer (new, rename, upload, download), several files per program (imports, headers, data
+  files), IntelliSense, compiler errors marked in the editor, an INPUT tab for stdin, and a small
+  terminal (`run`, `ls`, `cat`,
+  `python main.py`, `g++ main.cpp`, `run main.py < data.txt`…). Files live only in the browser
+  tab: refreshing starts a new session. Nothing is stored. Runs queue behind the Challenge and the
+  problem of the week (5 s CPU each, 6 at once site-wide); `COMPILER_ENABLED=false` turns it off.
+  The Challenge and the problem of the week stay Python-only.
+  - **IntelliSense:** C# uses Roslyn, the real C# compiler, in the `csharp-ls` service
+    (completion with .NET's docs, hovers, parameter hints, errors as you type, Format Document,
+    F12 Go to Definition, F2 Rename). It targets C# 7.3 to match Judge0's Mono, except
+    that code outside a class (top-level statements) is allowed: before a run, csharp-ls wraps it
+    in a `Main` method on the same lines (`/lower`), and errors are checked on that wrapped code.
+    Every C# file also gets .NET's implicit usings (System, System.Collections.Generic, System.IO,
+    System.Linq, System.Text, System.Threading, System.Threading.Tasks). Needs about
+    150–300 MB of RAM for everyone together. JavaScript/TypeScript use Monaco's built-in
+    TypeScript engine. Python, Java, C++, C, Go, Rust and Kotlin use `frontend/lib/lang-intellisense.ts`,
+    which runs in the browser (no server RAM): members after `.`/`::` with types followed through
+    declarations and method chains, parameter hints and hovers for each standard library's
+    common parts, plus Ruff errors as you type for Python.
 - **Submit a problem** (`/problems/submit`): anyone can suggest a problem (rate-limited, with a bot
   trap, email required). Suggestions land in the admins' **Problem queue**, where each can be
   featured, added to a quiz as a coding question, rejected or deleted, and admins can reply by

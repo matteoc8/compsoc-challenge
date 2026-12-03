@@ -433,6 +433,46 @@ class WeeklyPerson(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+
+class WeeklyNotice(Base):
+    """added: a message on the problem of the week page, e.g. "Advent of Code takes priority".
+    It can pause the problem of the week, ask people for details in a form (their name, email
+    and year as usual, plus fields the admin chooses, like an Advent of Code username), and
+    hold points the admin enters by hand that count on the school leaderboard."""
+
+    __tablename__ = "weekly_notices"
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    owner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("teachers.id"))
+    title: Mapped[str] = mapped_column(Text)
+    message_md: Mapped[str] = mapped_column(Text, default="")
+    active: Mapped[bool] = mapped_column(Boolean, default=False)  # shown on the site now
+    pauses_weekly: Mapped[bool] = mapped_column(Boolean, default=True)  # hides the problem of the week while active
+    form_fields: Mapped[list | None] = mapped_column(JSONType, nullable=True)  # [{"label", "required"}]; None = no form
+    points_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    point_parts: Mapped[list | None] = mapped_column(JSONType, nullable=True)  # [{"label", "points"}]: points per thing done
+    # the points count on the school leaderboard for periods this overlaps
+    starts_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    ends_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    points_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class NoticeResponse(Base):
+    """added: one person's form answers and points for a notice (one row per email)."""
+
+    __tablename__ = "notice_responses"
+    __table_args__ = (UniqueConstraint("notice_id", "email", name="notice_response_once"),)
+    id: Mapped[int] = mapped_column(BigId, primary_key=True, autoincrement=True)
+    notice_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("weekly_notices.id", ondelete="CASCADE"))
+    email: Mapped[str] = mapped_column(Text)  # lower-cased; never public
+    answers: Mapped[dict | None] = mapped_column(JSONType, nullable=True)  # label -> answer; admins only
+    counts: Mapped[list | None] = mapped_column(JSONType, nullable=True)  # how many of each point part
+    points: Mapped[int] = mapped_column(Integer, default=0)
+    points_note: Mapped[str | None] = mapped_column(Text, nullable=True)  # admins only
+    responded_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)  # None: added by an admin
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 LEADERBOARD_VIEW_SQL = """
 create view leaderboard as
   select t.game_id, t.id as team_id, t.name,

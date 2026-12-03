@@ -6,10 +6,10 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   eslint: { ignoreDuringBuilds: true }, // type-checking still runs (npm run typecheck)
-  // In production Caddy routes /api and /ws to the backend. These rewrites only help
-  // when running `next dev` on its own (REST works; WebSockets need Caddy).
+  // Caddy (or run_local.py's proxy) routes /api and /ws to the backend before Next sees them.
+  // This rewrite is for opening Next directly (port 3000): REST works; WebSockets need the proxy.
   async rewrites() {
-    return process.env.NODE_ENV === "development" ? [{ source: "/api/:path*", destination: `${backend}/api/:path*` }] : [];
+    return [{ source: "/api/:path*", destination: `${backend}/api/:path*` }];
   },
   // The admin pages used to live under /teacher; keep old bookmarks working.
   async redirects() {

@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { WeeklyNotice, type Notice } from "@/components/site/WeeklyNotice";
 import { WeeklyProblem, type WeeklySummary } from "@/components/site/WeeklyProblem";
 import { api, ApiError } from "@/lib/api";
 
@@ -8,6 +9,8 @@ interface Index {
   current: WeeklySummary | null;
   past: WeeklySummary[];
   next_opens_at: string | null;
+  paused?: boolean;
+  notices?: Notice[];
 }
 
 export default function WeeklyPage() {
@@ -23,7 +26,10 @@ export default function WeeklyPage() {
   if (!index) return <p className="text-ink-400">Loading…</p>;
   return (
     <div className="space-y-6">
-      {index.current ? (
+      {(index.notices ?? []).map((n) => (
+        <WeeklyNotice key={n.id} notice={n} />
+      ))}
+      {index.paused ? null : index.current ? (
         <WeeklyProblem id={index.current.id} />
       ) : (
         <div className="rounded-lg bg-ink-800 p-6 ring-1 ring-ink-600">

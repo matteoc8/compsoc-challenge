@@ -19,6 +19,8 @@ interface WeeklyIndex {
   current: WeekSummary | null;
   past: WeekSummary[];
   next_opens_at: string | null;
+  paused?: boolean;
+  notices?: { id: string; title: string; pauses_weekly: boolean; points_enabled: boolean; form_fields: unknown[] | null; standings?: Standing[] }[];
 }
 interface Standing {
   rank: number;
@@ -63,6 +65,7 @@ export function WeeklyCard() {
       .catch(() => setIndex({ current: null, past: [], next_opens_at: null }));
   }, []);
   const cur = index?.current;
+  const notice = index?.notices?.[0];
   return (
     <section className={`${card} flex flex-col lg:col-span-2`}>
       <div className="flex items-center justify-between gap-3">
@@ -89,7 +92,23 @@ export function WeeklyCard() {
           </div>
         </>
       )}
-      {index && !cur && (
+      {index && !cur && notice && (
+        <>
+          <h3 className="mt-3 text-xl font-semibold text-white">{notice.title}</h3>
+          {notice.pauses_weekly && <p className="mt-1 text-sm text-ink-300">The problem of the week is paused</p>}
+          {notice.points_enabled && (
+            <div className="mt-4 flex-1">
+              <Rows rows={(notice.standings ?? []).slice(0, 3)} empty="No points yet." />
+            </div>
+          )}
+          <div className="mt-4">
+            <Link href="/weekly" className="inline-block rounded-lg bg-accent px-5 py-2.5 font-stage font-black text-black hover:bg-accent-light">
+              {notice.form_fields ? "Find out more and sign up →" : "Find out more →"}
+            </Link>
+          </div>
+        </>
+      )}
+      {index && !cur && !notice && (
         <p className="flex flex-1 items-center py-6 text-lg text-ink-300">No problem open right now</p>
       )}
     </section>

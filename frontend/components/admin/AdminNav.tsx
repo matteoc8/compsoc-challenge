@@ -10,6 +10,7 @@ import { logout, type AdminMe } from "@/lib/admin";
 const LINKS = [
   { href: "/admin", label: "Challenge" },
   { href: "/admin/weekly", label: "Problem of the week" },
+  { href: "/admin/notices", label: "Notices" },
   { href: "/admin/people", label: "People" },
   { href: "/admin/problems", label: "Problem queue" },
   { href: "/admin/featured", label: "Featured problems" },

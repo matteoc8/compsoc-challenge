@@ -25,7 +25,7 @@ from .limiter import limiter
 from .models import Quiz, Teacher
 from .realtime import ws
 from .realtime.hub import Hub
-from .routers import auth, games, join, media, play, problems, quizzes, weekly
+from .routers import auth, compiler, games, join, media, notices, play, problems, quizzes, weekly
 from .runtime import rt
 from .schemas.ws import WsMessage
 
@@ -136,7 +136,7 @@ def create_app() -> FastAPI:
             allow_headers=["*"],
         )
 
-    for r in (auth.router, quizzes.router, media.router, games.router, join.router, play.router, problems.router, weekly.router):
+    for r in (auth.router, compiler.router, quizzes.router, media.router, games.router, join.router, play.router, problems.router, weekly.router, notices.router):
         app.include_router(r, prefix="/api")
     app.include_router(ws.router)
 

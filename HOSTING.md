@@ -174,6 +174,14 @@ $C restart backend
   open, before Caddy can get a certificate (`$C logs caddy`).
 - **Python version:** Judge0 CE runs **Python 3.8**, so solutions can't use 3.9+ syntax such as
   `list[int]`. `JUDGE0_PYTHON_ID=71` is right for Judge0 CE 1.13.1.
+- **C# IntelliSense:** the `csharp-ls` container (Roslyn) uses about 150–300 MB, capped at
+  450 MB. If RAM is tight during a big event, `$C stop csharp-ls`; the editor falls back to
+  basic C# completions until `$C start csharp-ls`.
+- **Compiler page says "Judge error" or rejects every run:** it needs
+  `ENABLE_COMPILER_OPTIONS=true` and `ENABLE_ADDITIONAL_FILES=true` in `judge0.conf`. A droplet
+  set up before the compiler existed has both set to `false`: change them, then
+  `$C up -d --force-recreate judge0-server judge0-workers`. To switch the compiler off (say, for
+  a big event on the small droplet), put `COMPILER_ENABLED=false` in `.env` and `$C up -d backend`.
 
 ## 10. Updating and backups
 

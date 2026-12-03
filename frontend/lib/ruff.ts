@@ -109,3 +109,27 @@ export async function formatPython(code: string): Promise<{ ok: boolean; code?: 
 export function preloadRuff() {
   getWorker();
 }
+
+export interface RuffProblem {
+  code: string;
+  message: string;
+  severity: "error" | "warning";
+  start: { row: number; column: number };
+  end: { row: number; column: number };
+}
+
+/** Ruff's findings for any editor (the compiler page's Monaco uses this). null = Ruff unavailable. */
+export async function lintPython(code: string): Promise<RuffProblem[] | null> {
+  const res = await call("lint", code);
+  if (!res.ok || !Array.isArray(res.result)) return null;
+  return (res.result as RuffDiagnostic[]).map((d) => {
+    const c = d.code || "invalid-syntax";
+    return {
+      code: c,
+      message: d.message,
+      severity: c === "invalid-syntax" || ERROR_CODES.test(c) ? "error" : "warning",
+      start: d.start_location,
+      end: d.end_location,
+    };
+  });
+}

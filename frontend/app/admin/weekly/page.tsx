@@ -246,6 +246,9 @@ export default function AdminWeeklyPage() {
         <a href="/weekly" target="_blank" rel="noreferrer" className="text-sm text-round-blue hover:underline">
           Open the public page ↗
         </a>
+        <Link href="/admin/notices" className="text-sm text-round-blue hover:underline">
+          Pause it or add a message →
+        </Link>
         <span className="ml-auto text-xs text-ink-400">
           Write the problem as a coding question in any quiz (hidden tests, reference solution) and press Verify. Then pick it here.
         </span>

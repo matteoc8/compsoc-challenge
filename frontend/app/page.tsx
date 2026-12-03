@@ -24,7 +24,7 @@ export default function Home() {
         <LatestProblems />
       </div>
 
-      <div className="mt-10 grid gap-6 md:grid-cols-2">
+      <div className="mt-10 grid gap-6 md:grid-cols-3">
         <Link href="/challenge" className={card}>
           <h2 className="font-stage text-2xl font-black text-white">{BRAND.event}</h2>
           <span className="mt-3 text-sm font-semibold text-accent group-hover:underline">Join a game →</span>
@@ -32,6 +32,11 @@ export default function Home() {
         <Link href="/problems/submit" className={card}>
           <h2 className="font-stage text-2xl font-black text-white">Submit a problem</h2>
           <span className="mt-3 text-sm font-semibold text-accent group-hover:underline">Suggest one →</span>
+        </Link>
+        <Link href="/compiler" className={card}>
+          <h2 className="font-stage text-2xl font-black text-white">Compiler</h2>
+          <span className="mt-1 text-sm text-ink-300">Python, C++, Java, JavaScript and 6 more, in the browser</span>
+          <span className="mt-3 text-sm font-semibold text-accent group-hover:underline">Write some code →</span>
         </Link>
       </div>
     </SiteShell>

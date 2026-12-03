@@ -7,12 +7,15 @@ and exists so the app can be developed and tested on machines that can't run Jud
 
 import asyncio
 import base64
+import io
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import zipfile
 from dataclasses import dataclass, field
 
 import httpx
@@ -49,6 +52,14 @@ class ExecRequest:
     cpu_limit_s: float = 2
     wall_limit_s: float = 5
     memory_kb: int = 128_000
+    # The compiler page only; None = the executor's default (Python) and no extras.
+    language_id: int | None = None
+    additional_files: str | None = None  # base64 zip, unpacked next to the main file
+    compiler_options: str | None = None
+    # The compiler page on the local judge: the language key (python, csharp, …) and the name
+    # Judge0 would give the main file. None = Python as script.py (the Challenge and weekly).
+    language: str | None = None
+    main_file: str | None = None
 
 
 @dataclass
@@ -123,6 +134,10 @@ class Executor:
                 skip_group = g
         return out
 
+    async def run_raw(self, reqs: list[ExecRequest]) -> list[ExecResult]:
+        """One submission per request, never packed (programs in any language)."""
+        return await self.run_batch(reqs)
+
     async def aclose(self) -> None:
         pass
 
@@ -172,6 +187,14 @@ class Judge0Executor(Executor):
             return r.status_code == 200
         except httpx.HTTPError:
             return False
+
+    async def languages(self) -> list[dict]:
+        r = await self.http.get("/languages")
+        r.raise_for_status()
+        return r.json()
+
+    async def run_raw(self, reqs: list[ExecRequest]) -> list[ExecResult]:
+        return await self._run_unpacked(reqs)
 
     async def run_batch(self, reqs: list[ExecRequest]) -> list[ExecResult]:
         if not self.pack_tests:
@@ -226,21 +249,25 @@ class Judge0Executor(Executor):
             out.extend(await self._run_chunk(reqs[i : i + self.BATCH_MAX]))
         return out
 
-    async def _run_chunk(self, reqs: list[ExecRequest]) -> list[ExecResult]:
-        body = {
-            "submissions": [
-                {
-                    "language_id": self.language_id,
-                    "source_code": _b64(r.source),
-                    "stdin": _b64(r.stdin),
-                    "cpu_time_limit": r.cpu_limit_s,
-                    "wall_time_limit": r.wall_limit_s,
-                    "memory_limit": r.memory_kb,
-                    "enable_network": False,
-                }
-                for r in reqs
-            ]
+    @staticmethod
+    def _submission(r: ExecRequest, default_language: int) -> dict:
+        sub = {
+            "language_id": r.language_id or default_language,
+            "source_code": _b64(r.source),
+            "stdin": _b64(r.stdin),
+            "cpu_time_limit": r.cpu_limit_s,
+            "wall_time_limit": r.wall_limit_s,
+            "memory_limit": r.memory_kb,
+            "enable_network": False,
         }
+        if r.additional_files:
+            sub["additional_files"] = r.additional_files
+        if r.compiler_options:
+            sub["compiler_options"] = r.compiler_options
+        return sub
+
+    async def _run_chunk(self, reqs: list[ExecRequest]) -> list[ExecResult]:
+        body = {"submissions": [self._submission(r, self.language_id) for r in reqs]}
         try:
             resp = await self.http.post("/submissions/batch", params={"base64_encoded": "true"}, json=body)
             if resp.status_code >= 400:
@@ -250,7 +277,7 @@ class Judge0Executor(Executor):
             if not all(tokens):
                 raise JudgeUnavailable(f"Judge0 rejected a submission: {created}")
             deadline = time.monotonic() + self.timeout_s
-            fields = "token,stdout,stderr,compile_output,message,status,time,memory"
+            fields = "token,stdout,stderr,compile_output,message,status,time,memory,exit_code"
             while True:
                 await asyncio.sleep(self.poll_interval_s)
                 r = await self.http.get(
@@ -277,21 +304,72 @@ class Judge0Executor(Executor):
                     stderr=_unb64(s.get("stderr")) or _unb64(s.get("compile_output")),
                     time_ms=round(float(t) * 1000) if t is not None else None,
                     memory_kb=s.get("memory"),
+                    extra={
+                        "plain_stderr": _unb64(s.get("stderr")),
+                        "compile_output": _unb64(s.get("compile_output")),
+                        "message": _unb64(s.get("message")),
+                        "exit_code": s.get("exit_code"),
+                    },
                 )
             )
         return results
 
 
+def _which_dotnet_sdk() -> str | None:
+    """The newest installed .NET SDK as a target framework (e.g. "net8.0"), or None."""
+    if not shutil.which("dotnet"):
+        return None
+    try:
+        out = subprocess.run(["dotnet", "--list-sdks"], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    majors = [int(m) for m in re.findall(r"^(\d+)\.\d+\.\d+", out, re.M)]
+    return f"net{max(majors)}.0" if majors else None
+
+
+CSPROJ = """<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>{tfm}</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>app</AssemblyName>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <NoWarn>CS8632</NoWarn>
+  </PropertyGroup>
+</Project>
+"""
+
+
 class LocalExecutor(Executor):
-    """Development only. Runs code with the backend's own Python, isolated mode, no sandbox."""
+    """Development only: runs code on this computer with NO sandbox. Python always works; the
+    compiler page can also run JavaScript (Node.js) and C# (.NET SDK) when they're installed."""
 
     name = "local"
 
     def __init__(self, concurrency: int = 4):
         self.sem = asyncio.Semaphore(concurrency)
+        self._langs: dict[str, str] | None = None
 
     async def health(self) -> bool:
         return True
+
+    def local_languages(self) -> dict[str, str]:
+        """{language key: label} for what this computer can run."""
+        if self._langs is None:
+            langs = {"python": f"Python {sys.version.split()[0]} (this computer)"}
+            node = shutil.which("node")
+            if node:
+                try:
+                    v = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=10).stdout.strip()
+                    langs["javascript"] = f"JavaScript (Node.js {v}, this computer)"
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            tfm = _which_dotnet_sdk()
+            if tfm:
+                langs["csharp"] = f"C# (.NET {tfm[3:]}, this computer)"
+            self._langs = langs
+        return self._langs
 
     async def run_batch(self, reqs: list[ExecRequest]) -> list[ExecResult]:
         return list(await asyncio.gather(*(self._run_one(r) for r in reqs)))
@@ -300,35 +378,94 @@ class LocalExecutor(Executor):
         async with self.sem:
             return await asyncio.to_thread(self._run_sync, req)
 
-    @staticmethod
-    def _run_sync(req: ExecRequest) -> ExecResult:
+    def _run_sync(self, req: ExecRequest) -> ExecResult:
+        lang = req.language or "python"
+        if lang not in ("python", "javascript", "csharp") or (req.language and lang not in self.local_languages()):
+            return ExecResult(
+                status_id=INTERNAL_ERROR,
+                stderr=f"This computer's test judge can't run {lang}. The real site (Judge0) can.",
+            )
+        main = req.main_file or "script.py"
         with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "script.py")
+            if req.additional_files:
+                with zipfile.ZipFile(io.BytesIO(base64.b64decode(req.additional_files))) as z:
+                    z.extractall(d)
+            path = os.path.join(d, main)
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(req.source)
+            if lang == "csharp":
+                return self._run_csharp(req, d)
+            if lang == "javascript":
+                return self._run_process([shutil.which("node") or "node", main], req, d, dict(os.environ))
             env = {"PYTHONIOENCODING": "utf-8", "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")}
-            start = time.perf_counter()
-            try:
-                p = subprocess.run(
-                    [sys.executable, "-I", "-X", "utf8", path],
-                    input=req.stdin.encode(),
-                    capture_output=True,
-                    timeout=min(req.cpu_limit_s, req.wall_limit_s),
-                    cwd=d,
-                    env=env,
-                )
-            except subprocess.TimeoutExpired as e:
-                return ExecResult(
-                    status_id=TLE,
-                    stdout=(e.stdout or b"").decode(errors="replace"),
-                    stderr=(e.stderr or b"").decode(errors="replace"),
-                    time_ms=round(req.cpu_limit_s * 1000),
-                )
-            elapsed = round((time.perf_counter() - start) * 1000)
-            stdout = p.stdout.decode(errors="replace")
-            stderr = p.stderr.decode(errors="replace").replace(path, "script.py")
-            status = ACCEPTED if p.returncode == 0 else 11  # NZEC
-            return ExecResult(status_id=status, stdout=stdout, stderr=stderr, time_ms=elapsed)
+            # -I also stops imports from the script's folder, which the compiler page's files need
+            isolation = ["-E", "-s"] if req.additional_files else ["-I"]
+            return self._run_process([sys.executable, *isolation, "-X", "utf8", path], req, d, env, hide=(path, main))
+
+    def _run_csharp(self, req: ExecRequest, d: str) -> ExecResult:
+        tfm = _which_dotnet_sdk() or "net8.0"
+        with open(os.path.join(d, "app.csproj"), "w", encoding="utf-8") as f:
+            f.write(CSPROJ.format(tfm=tfm))
+        env = {**os.environ, "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE": "1"}
+        try:
+            b = subprocess.run(
+                ["dotnet", "build", "app.csproj", "-c", "Release", "-o", "out", "-nologo", "-v", "q", "-clp:NoSummary"],
+                capture_output=True,
+                timeout=120,
+                cwd=d,
+                env=env,
+            )
+        except subprocess.TimeoutExpired:
+            return ExecResult(status_id=COMPILE_ERROR, stderr="Building took too long", extra={"compile_output": "Building took too long"})
+        if b.returncode != 0:
+            text = b.stdout.decode(errors="replace") + b.stderr.decode(errors="replace")
+            prefix = d.rstrip("\\/") + os.sep
+            lines = []
+            for line in text.splitlines():
+                if ": error " not in line and ": warning " not in line:
+                    continue
+                line = re.sub(r"\s*\[[^\]]*\.csproj\]\s*$", "", line.replace(prefix, "")).strip()
+                # the temp folder can be spelled differently (8.3 short names): keep just the file name
+                line = re.sub(r"^.*[\\/](?=[^\\/]+\.cs\(\d)", "", line)
+                if line not in lines:
+                    lines.append(line)
+            out = "\n".join(lines) or text.strip()
+            return ExecResult(status_id=COMPILE_ERROR, stderr=out, extra={"compile_output": out})
+        return self._run_process(["dotnet", os.path.join("out", "app.dll")], req, d, env)
+
+    @staticmethod
+    def _run_process(cmd: list[str], req: ExecRequest, d: str, env: dict, hide: tuple[str, str] | None = None) -> ExecResult:
+        start = time.perf_counter()
+        try:
+            p = subprocess.run(
+                cmd,
+                input=req.stdin.encode(),
+                capture_output=True,
+                timeout=min(req.cpu_limit_s, req.wall_limit_s),
+                cwd=d,
+                env=env,
+            )
+        except subprocess.TimeoutExpired as e:
+            return ExecResult(
+                status_id=TLE,
+                stdout=(e.stdout or b"").decode(errors="replace"),
+                stderr=(e.stderr or b"").decode(errors="replace"),
+                time_ms=round(req.cpu_limit_s * 1000),
+            )
+        elapsed = round((time.perf_counter() - start) * 1000)
+        stdout = p.stdout.decode(errors="replace")
+        stderr = p.stderr.decode(errors="replace")
+        if hide:
+            stderr = stderr.replace(*hide)
+        stderr = stderr.replace(d.rstrip("\\/") + os.sep, "")
+        status = ACCEPTED if p.returncode == 0 else 11  # NZEC
+        return ExecResult(
+            status_id=status,
+            stdout=stdout,
+            stderr=stderr,
+            time_ms=elapsed,
+            extra={"plain_stderr": stderr, "exit_code": p.returncode},
+        )
 
 
 def make_executor(settings) -> Executor:

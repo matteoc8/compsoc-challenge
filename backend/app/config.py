@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     judge_workers: int = 4
     # Run all of a submission's tests in one Judge0 submission (far less Judge0 overhead).
     judge0_pack_tests: bool = True
+    # The compiler page (/compiler): anyone can run code in any of its languages. Set
+    # COMPILER_ENABLED=false to switch it off, e.g. during a big event on a small server.
+    compiler_enabled: bool = True
+    # C# IntelliSense on the compiler page (the csharp-ls service: Roslyn). Empty = off; the
+    # editor then falls back to its built-in C# completions.
+    csharp_ls_url: str = "http://127.0.0.1:5050"
 
     # Problem of the week entries need an email at exactly this domain. Empty = any.
     school_email_domain: str = "stpaulsschool.org.uk"

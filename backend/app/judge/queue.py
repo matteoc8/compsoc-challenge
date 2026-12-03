@@ -11,6 +11,7 @@ log = logging.getLogger(__name__)
 SUBMIT = 0
 RUN = 1
 WEEKLY = 2  # problem of the week: never ahead of a live game
+PLAYGROUND = 3  # the compiler page: behind everything else
 
 
 class JudgeQueue:

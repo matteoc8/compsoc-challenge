@@ -5,4 +5,5 @@ export const SECTIONS = [
   { href: "/weekly/leaderboard", label: "Leaderboard" },
   { href: "/problems", label: "Problems" },
   { href: "/problems/submit", label: "Submit a problem" },
+  { href: "/compiler", label: "Compiler" },
 ];
