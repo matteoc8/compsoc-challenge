@@ -194,7 +194,8 @@ cd /opt/compsoc-challenge && bash deploy.sh
 `deploy.sh` backs up the database to `~/backups` (it keeps the last 20), pulls, rebuilds,
 and waits until `/api/health` says the site and the judge are up. It stops at the first problem
 and prints how to go back. Database changes apply by themselves when the backend starts, and
-submissions that were being judged are picked up again. The site is down for about a minute
+submissions that were being judged are picked up again. When `judge0.conf` has changed it also
+restarts Judge0, which reads that file only when it starts. The site is down for about a minute
 while the containers restart, so don't deploy during an event.
 
 **Back up the database** (quizzes, games, weekly entries and people):

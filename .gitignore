@@ -12,3 +12,4 @@ e2e-shots/
 # database backups (they hold people's names and emails)
 *.db.backup*
 backend/backups/
+.judge0.conf.applied

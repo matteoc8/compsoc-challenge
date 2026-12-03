@@ -32,6 +32,14 @@ fi
 
 echo "== 3/4 Rebuilding and restarting (a few minutes)"
 $C up -d --build
+# Judge0 reads judge0.conf as a mounted file, so Docker doesn't notice when it changes:
+# restart Judge0 when the file differs from what it was started with.
+conf=$(sha256sum judge0.conf | cut -d' ' -f1)
+if [ "$conf" != "$(cat .judge0.conf.applied 2>/dev/null)" ]; then
+  echo "   judge0.conf changed: restarting Judge0"
+  $C up -d --force-recreate judge0-server judge0-workers
+  echo "$conf" > .judge0.conf.applied
+fi
 docker image prune -f > /dev/null  # old images fill the disk otherwise
 
 echo "== 4/4 Waiting for the site to come back"

@@ -17,7 +17,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
-from ..judge.client import ACCEPTED, COMPILE_ERROR, TLE, ExecRequest, JudgeUnavailable, Judge0Executor
+from ..judge.client import ACCEPTED, COMPILE_ERROR, TLE, ExecRequest, JudgeNotConfigured, JudgeUnavailable, Judge0Executor
 from ..judge.languages import LANGUAGES, NODE_GLOBALS_DTS, NODE_GLOBALS_FILE, Language, language_for, resolve
 from ..judge.queue import PLAYGROUND
 from ..limiter import limiter
@@ -204,6 +204,13 @@ async def compiler_run(request: Request, body: RunIn):
     _active += 1
     try:
         [r] = await rt.queue.call(PLAYGROUND, lambda: rt.executor.run_raw([req]))
+    except JudgeNotConfigured as e:
+        log.error("Judge0 refused a compiler run (%s). Set ENABLE_ADDITIONAL_FILES=true and ENABLE_COMPILER_OPTIONS=true in judge0.conf and recreate judge0-server and judge0-workers.", e)
+        raise HTTPException(
+            503,
+            "The judge on this server isn't set up for programs with more than one file or with compiler options yet (C, C++, Go, Rust, Kotlin, TypeScript). "
+            "Single-file programs in other languages still run. An admin needs to update judge0.conf.",
+        ) from e
     except JudgeUnavailable as e:
         raise HTTPException(503, "The judge is busy or down. Try again in a minute.") from e
     finally:

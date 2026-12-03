@@ -12,6 +12,7 @@ from app.judge.client import (
     TLE,
     ExecRequest,
     Judge0Executor,
+    JudgeNotConfigured,
     JudgeUnavailable,
     LocalExecutor,
     status_text,
@@ -124,6 +125,18 @@ async def test_down_raises_unavailable():
     with pytest.raises(JudgeUnavailable):
         await ex.run_batch([ExecRequest(source="x")])
     assert not await ex.health()
+
+
+async def test_extra_files_switched_off_says_so():
+    """Judge0 with ENABLE_ADDITIONAL_FILES/ENABLE_COMPILER_OPTIONS off answers the batch with
+    errors in place of tokens: that's a setup problem, not "busy"."""
+    refuse = [{"additional_files": ["setting additional files is not allowed"]}]
+    ex = Judge0Executor("http://judge0", 71, transport=httpx.MockTransport(lambda r: httpx.Response(201, json=refuse)))
+    with pytest.raises(JudgeNotConfigured):
+        await ex.run_raw([ExecRequest(source="x", additional_files="UEsFBg==")])
+    ex = Judge0Executor("http://judge0", 71, transport=httpx.MockTransport(lambda r: httpx.Response(422, json={"compiler_options": ["not allowed"]})))
+    with pytest.raises(JudgeNotConfigured):
+        await ex.run_raw([ExecRequest(source="x", compiler_options="-O2")])
 
 
 async def test_server_error_raises_unavailable():

@@ -45,6 +45,11 @@ class JudgeUnavailable(Exception):
     """Judge0 could not be reached or did not finish in time."""
 
 
+class JudgeNotConfigured(JudgeUnavailable):
+    """Judge0 refused extra files or compiler options: judge0.conf needs ENABLE_ADDITIONAL_FILES
+    and ENABLE_COMPILER_OPTIONS set to true, and the Judge0 containers restarted."""
+
+
 @dataclass
 class ExecRequest:
     source: str
@@ -271,10 +276,15 @@ class Judge0Executor(Executor):
         try:
             resp = await self.http.post("/submissions/batch", params={"base64_encoded": "true"}, json=body)
             if resp.status_code >= 400:
+                if resp.status_code == 422 and ("additional_files" in resp.text or "compiler_options" in resp.text):
+                    raise JudgeNotConfigured(resp.text[:300])
                 raise JudgeUnavailable(f"Judge0 returned {resp.status_code}: {resp.text[:200]}")
             created = resp.json()
             tokens = [c.get("token") for c in created]
             if not all(tokens):
+                # a batch answers 201 with the errors in place of tokens
+                if "additional_files" in str(created) or "compiler_options" in str(created):
+                    raise JudgeNotConfigured(str(created)[:300])
                 raise JudgeUnavailable(f"Judge0 rejected a submission: {created}")
             deadline = time.monotonic() + self.timeout_s
             fields = "token,stdout,stderr,compile_output,message,status,time,memory,exit_code"
